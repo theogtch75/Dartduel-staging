@@ -1,24 +1,36 @@
-// Calibration for auto-scoring, on any screen: freeze a frame of the board video, then place the 4 points with the
-// mouse (or a finger). Returns the points normalised to the frame (0..1), or null if cancelled.
+// Calibration for auto-scoring, on any screen: a frozen frame of the board video with the board outline drawn in
+// perspective on it. Drag the 4 handles (on the outer edge of the double ring, at the wires 20|1, 6|10, 3|19, 11|14)
+// until the outline sits on the board; drag elsewhere to move it all. Mouse wheel zooms, a loupe follows the handle.
+// Returns the 4 points normalised to the frame (0..1), or null if cancelled.
 import { calibrate, boardLines, apply, CAL_POINTS } from './autoscore.js';
 import { h, esc } from './ui.js';
 
-export function calibrateModal(video, { title = 'Calibrate auto score' } = {}) {
+const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
+
+export function calibrateModal(video, { initial = null } = {}) {
   return new Promise((resolve) => {
     const vw = video.videoWidth, vh = video.videoHeight;
     if (!vw || !vh) { resolve(null); return; }
     const snap = document.createElement('canvas');
     snap.width = vw; snap.height = vh;
     snap.getContext('2d').drawImage(video, 0, 0);
-    const el = h(`<div class="calm-modal" role="dialog" aria-label="${esc(title)}">
-      <div class="calm-head"><p class="calm-q"></p><div class="calm-btns"><button class="ghost" data-a="x">Cancel</button><button class="ghost" data-a="refresh">New frame</button><button class="ghost" data-a="undo" hidden>Undo point</button><button class="primary" data-a="ok" hidden>Use</button></div></div>
+    const el = h(`<div class="calm-modal" role="dialog" aria-label="Calibrate auto score">
+      <div class="calm-head"><p class="calm-q">Drag the 4 purple handles onto the <b>outer edge of the double ring</b>, where the wires meet it. Drag anywhere else to move the whole outline. Scroll to zoom.</p>
+      <div class="calm-btns"><button class="ghost" data-a="x">Cancel</button><button class="ghost" data-a="refresh">New frame</button><button class="ghost" data-a="view">Reset zoom</button><button class="primary" data-a="ok">Use</button></div></div>
       <div class="calm-stage"><canvas class="calm-c"></canvas><canvas class="calm-loupe" width="180" height="180"></canvas></div></div>`);
     document.body.append(el);
     const stage = el.querySelector('.calm-stage'), c = el.querySelector('.calm-c'), ctx = c.getContext('2d');
-    const loupe = el.querySelector('.calm-loupe'), lctx = loupe.getContext('2d'), q = el.querySelector('.calm-q');
-    let pts = [], hover = null, f = null;
-    const touch = matchMedia('(pointer: coarse)').matches;
-    const OFF = touch ? 80 : 0; // on a touch screen the aim point sits above the finger
+    const loupe = el.querySelector('.calm-loupe'), lctx = loupe.getContext('2d');
+    loupe.hidden = true;
+
+    // Starting outline: the last calibration, or a centred guess.
+    let pts;
+    if (initial?.length === 4) pts = initial.map(([x, y]) => [x * vw, y * vh]);
+    else {
+      const r = 0.33 * Math.min(vw, vh), cx = vw / 2, cy = vh * 0.42;
+      pts = CAL_POINTS.map((p) => { const a = p.a * Math.PI / 180; return [cx + r * Math.sin(a), cy - r * Math.cos(a)]; });
+    }
+    let f = null, Z = 1, T = [0, 0], drag = null;
 
     const layout = () => {
       const r = stage.getBoundingClientRect(), d = devicePixelRatio || 1;
@@ -28,59 +40,76 @@ export function calibrateModal(video, { title = 'Calibrate auto score' } = {}) {
       f = { s, ox: (r.width - vw * s) / 2, oy: (r.height - vh * s) / 2, w: r.width, h: r.height };
       draw();
     };
-    const scr = ([x, y]) => [f.ox + x * f.s, f.oy + y * f.s];
+    // frame pixel <-> stage pixel
+    const scr = ([x, y]) => [T[0] + Z * (f.ox + x * f.s), T[1] + Z * (f.oy + y * f.s)];
+    const vid = ([sx, sy]) => [((sx - T[0]) / Z - f.ox) / f.s, ((sy - T[1]) / Z - f.oy) / f.s];
     const draw = () => {
       ctx.clearRect(0, 0, f.w, f.h);
+      ctx.save(); ctx.translate(T[0], T[1]); ctx.scale(Z, Z);
       ctx.drawImage(snap, f.ox, f.oy, vw * f.s, vh * f.s);
-      const done = pts.length === 4, C = done ? calibrate(pts) : null;
+      ctx.restore();
+      const C = calibrate(pts);
       if (C) {
-        ctx.strokeStyle = 'rgba(190,150,255,.95)'; ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(190,150,255,.9)'; ctx.lineWidth = 1;
         for (const line of boardLines()) { ctx.beginPath(); line.forEach((p, i) => { const [x, y] = scr(apply(C.toImage, p[0], p[1])); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }); ctx.stroke(); }
+        ctx.fillStyle = 'rgba(220,200,255,.95)'; ctx.font = '600 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ORDER.forEach((n, i) => { const a = i * 18 * Math.PI / 180; const [x, y] = scr(apply(C.toImage, 190 * Math.sin(a), -190 * Math.cos(a))); ctx.fillText(String(n), x, y); });
       }
-      pts.forEach((p, i) => { const [x, y] = scr(p); ctx.fillStyle = '#b58cff'; ctx.beginPath(); ctx.arc(x, y, 4, 0, 7); ctx.fill(); ctx.fillStyle = '#fff'; ctx.font = '600 12px sans-serif'; ctx.fillText(CAL_POINTS[i].label, x + 8, y - 8); });
-      if (hover && !done) { const [x, y] = scr(hover); ctx.strokeStyle = '#ff3b6b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 7, 0, 7); ctx.stroke(); }
-      el.querySelector('[data-a=undo]').hidden = !pts.length;
-      el.querySelector('[data-a=ok]').hidden = !C;
-      q.innerHTML = done
-        ? (C ? 'The purple lines should sit on the wires and rings. <b>Use</b>, or Undo point.' : 'These 4 points do not make a board. Undo and place them again.')
-        : `Point ${pts.length + 1} of 4: ${touch ? 'tap' : 'click'} where the wire <b>${esc(CAL_POINTS[pts.length].label)}</b> meets the <b>outer edge of the double ring</b>.`;
+      pts.forEach((p, i) => {
+        const [x, y] = scr(p);
+        ctx.fillStyle = drag?.i === i ? '#ff3b6b' : '#a070ff'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x, y, 8, 0, 7); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#fff'; ctx.font = '600 12px sans-serif'; ctx.textAlign = 'left'; ctx.fillText(CAL_POINTS[i].label, x + 12, y - 12);
+      });
+      el.querySelector('[data-a=ok]').disabled = !C;
     };
-    const toVid = (e) => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left - f.ox) / f.s, (e.clientY - r.top - OFF - f.oy) / f.s, e.clientX - r.left, e.clientY - r.top - OFF]; };
-    const showLoupe = (e) => {
-      if (pts.length >= 4) { loupe.hidden = true; return; }
-      const [x, y, sx, sy] = toVid(e);
-      hover = [x, y];
-      const zoom = 5 * f.s, src = 180 / zoom; // 5x what the screen shows
+    const showLoupe = (p) => {
+      const zoom = 5 * f.s * Z, src = 180 / zoom;
       lctx.imageSmoothingEnabled = false;
       lctx.fillStyle = '#000'; lctx.fillRect(0, 0, 180, 180);
-      lctx.drawImage(snap, x - src / 2, y - src / 2, src, src, 0, 0, 180, 180);
+      lctx.drawImage(snap, p[0] - src / 2, p[1] - src / 2, src, src, 0, 0, 180, 180);
       lctx.strokeStyle = '#ff3b6b'; lctx.lineWidth = 1; lctx.beginPath(); lctx.moveTo(90, 70); lctx.lineTo(90, 110); lctx.moveTo(70, 90); lctx.lineTo(110, 90); lctx.stroke();
+      const [sx, sy] = scr(p);
       loupe.hidden = false;
-      const r = stage.getBoundingClientRect();
-      loupe.style.left = Math.min(r.width - 190, Math.max(10, sx + 30)) + 'px';
+      loupe.style.left = (sx > f.w - 230 ? sx - 210 : sx + 30) + 'px';
       loupe.style.top = Math.max(10, sy - 210) + 'px';
-      draw();
     };
-    c.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse' || e.buttons) showLoupe(e); });
-    c.addEventListener('pointerdown', (e) => { e.preventDefault(); showLoupe(e); });
-    c.addEventListener('pointerup', (e) => {
-      if (pts.length >= 4) return;
-      const [x, y] = toVid(e);
-      if (x < 0 || y < 0 || x > vw || y > vh) return;
-      pts.push([x, y]); hover = null; if (e.pointerType !== 'mouse') loupe.hidden = true; draw();
+    const pos = (e) => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    c.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); c.setPointerCapture(e.pointerId);
+      const sp = pos(e);
+      let best = -1, bd = e.pointerType === 'mouse' ? 16 : 30;
+      pts.forEach((p, i) => { const [x, y] = scr(p), d = Math.hypot(x - sp[0], y - sp[1]); if (d < bd) { bd = d; best = i; } });
+      drag = best >= 0 ? { i: best, start: sp, orig: pts[best].slice() } : { i: -1, start: sp, orig: pts.map((p) => p.slice()) };
+      if (best >= 0) showLoupe(pts[best]);
+      draw();
     });
-    c.addEventListener('pointerleave', () => { loupe.hidden = true; hover = null; draw(); });
+    c.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const sp = pos(e), dx = (sp[0] - drag.start[0]) / (Z * f.s), dy = (sp[1] - drag.start[1]) / (Z * f.s);
+      if (drag.i >= 0) { pts[drag.i] = [drag.orig[0] + dx, drag.orig[1] + dy]; showLoupe(pts[drag.i]); }
+      else pts = drag.orig.map(([x, y]) => [x + dx, y + dy]);
+      draw();
+    });
+    const end = () => { drag = null; loupe.hidden = true; draw(); };
+    c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+    c.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const sp = pos(e), nz = Math.min(8, Math.max(1, Z * Math.exp(-e.deltaY * 0.0015)));
+      T = [sp[0] - (sp[0] - T[0]) * nz / Z, sp[1] - (sp[1] - T[1]) * nz / Z]; Z = nz;
+      if (Z === 1) T = [0, 0];
+      draw();
+    }, { passive: false });
     const close = (v) => { removeEventListener('resize', layout); removeEventListener('keydown', key); el.remove(); resolve(v); };
-    const key = (e) => { if (e.key === 'Escape') close(null); if ((e.key === 'Backspace' || (e.key === 'z' && (e.metaKey || e.ctrlKey))) && pts.length) { pts.pop(); draw(); } };
+    const key = (e) => { if (e.key === 'Escape') close(null); };
     el.querySelector('.calm-btns').addEventListener('click', (e) => {
       const a = e.target.closest('button')?.dataset.a;
       if (a === 'x') close(null);
-      if (a === 'undo') { pts.pop(); draw(); }
+      if (a === 'view') { Z = 1; T = [0, 0]; draw(); }
       if (a === 'refresh') { snap.getContext('2d').drawImage(video, 0, 0); draw(); }
       if (a === 'ok' && calibrate(pts)) close(pts.map(([x, y]) => [x / vw, y / vh]));
     });
     addEventListener('resize', layout); addEventListener('keydown', key);
-    loupe.hidden = true;
     requestAnimationFrame(layout);
   });
 }

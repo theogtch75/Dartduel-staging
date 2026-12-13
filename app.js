@@ -646,6 +646,17 @@ async function cameraMode(room, slot, lab = false) { // room = clé dérivée ; 
   wake(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
 
   let cam, auto;
+  // Real camera zoom, asked by my computer (more pixels on the board than a digital zoom). A zoom change makes the
+  // calibration wrong, so auto score stops until the next calibration.
+  const setZoom = async (z) => {
+    const tr = stream.getVideoTracks()[0], cap = tr?.getCapabilities?.().zoom;
+    if (!cap) { cam?.auto({ e: 'zoom', ok: false }); return; }
+    if (Number.isFinite(Number(z))) {
+      const v = Math.min(cap.max, Math.max(cap.min, Number(z)));
+      try { await tr.applyConstraints({ advanced: [{ zoom: v }] }); auto?.stop(); } catch {}
+    }
+    cam?.auto({ e: 'zoom', ok: true, z: tr.getSettings().zoom ?? cap.min, min: cap.min, max: Math.min(cap.max, 10) });
+  };
   if (lab) document.body.classList.add('lab');
   if (room) {
     try {
@@ -655,6 +666,7 @@ async function cameraMode(room, slot, lab = false) { // room = clé dérivée ; 
         onCtl: (m) => {
           if (m?.type === 'autocal' && validCal(m.pts)) auto?.setCal(m.pts);
           else if (m?.type === 'autoctl') (m.on ? auto?.start() : auto?.stop());
+          else if (m?.type === 'autozoom') setZoom(m.z);
         },
       });
     } catch (e) { stEl.textContent = t('Server unreachable: ') + (e.type || e.message); }
@@ -1268,6 +1280,8 @@ async function autoLabPage() {
       <h2>Auto score test</h2>
       <div class="lab-qr" id="labQr"><img alt="Phone QR code" src="${qrImg(camUrl)}"><p>Scan with the iPhone, then stand it in its place.</p></div>
       <p class="lab-st" id="labSt">Waiting for the phone</p>
+      <label class="lab-zoom" id="labZoomBox" hidden><span>Camera zoom <b id="labZv">1.0×</b></span><input type="range" id="labZoom" min="1" max="3" step="0.1" value="1"></label>
+      <p class="lab-st" id="labZn" hidden></p>
       <div class="two"><button class="primary" id="labCal" disabled>Calibrate</button><button class="ghost" id="labOn" disabled>Start</button></div>
       <div class="auto-chips lab-chips"><span>·</span><span>·</span><span>·</span></div>
       <p class="lab-total" id="labTot"></p>
@@ -1287,10 +1301,23 @@ async function autoLabPage() {
         el.querySelector('#labBox').classList.toggle('live', !!stream);
         el.querySelector('#labQr').hidden = !!stream;
         el.querySelector('#labCal').disabled = el.querySelector('#labOn').disabled = !stream;
-        st.textContent = stream ? 'Phone connected. Calibrate, then throw.' : 'Waiting for the phone';
+        st.textContent = stream ? 'Phone connected. Zoom if needed, then Calibrate.' : 'Waiting for the phone';
+        if (stream) setTimeout(() => net?.sendCam({ type: 'autozoom' }), 800); // ask the phone what zoom it can do
+      },
+      onView: (kind, v) => {
+        if (kind !== 'myBoard') return;
+        vid.style.transformOrigin = `${(v.x * 100).toFixed(1)}% ${(v.y * 100).toFixed(1)}%`;
+        vid.style.transform = v.z > 1.01 ? `scale(${v.z.toFixed(3)})` : '';
       },
       onAuto: (mine, a) => {
         if (!mine) return;
+        if (a.e === 'zoom') {
+          const zb = el.querySelector('#labZoomBox'), zn = el.querySelector('#labZn');
+          zb.hidden = !a.ok; zn.hidden = a.ok;
+          if (a.ok) { const r = el.querySelector('#labZoom'); r.min = a.min; r.max = a.max; r.value = a.z; el.querySelector('#labZv').textContent = Number(a.z).toFixed(1) + '×'; }
+          else zn.textContent = 'This phone does not let the page zoom the camera: move the phone closer instead.';
+          return;
+        }
         if (a.e === 'state') { on = a.on; el.querySelector('#labOn').textContent = on ? 'Stop' : 'Start'; st.textContent = a.text; return; }
         if (a.e === 'clear') { darts = []; setChips(); st.textContent = 'Board cleared'; return; }
         if (a.e === 'dart') {
@@ -1305,9 +1332,16 @@ async function autoLabPage() {
     });
   } catch (e) { st.textContent = 'Server unreachable: ' + (e.type || e.message); }
   el.querySelector('#labCal').onclick = async () => {
-    const pts = await calibrateModal(vid);
+    let last = null; try { last = JSON.parse(localStorage.getItem('dd.labcal') || 'null'); } catch {}
+    const pts = await calibrateModal(vid, { initial: validCal(last) ? last : null });
+    if (pts) localStorage.setItem('dd.labcal', JSON.stringify(pts));
     if (pts && net?.sendCam({ type: 'autocal', pts })) st.textContent = 'Calibration sent to the phone';
     else if (pts) st.textContent = 'Phone not reachable: calibration not sent';
+  };
+  let zt = null;
+  el.querySelector('#labZoom').oninput = (e) => {
+    el.querySelector('#labZv').textContent = Number(e.target.value).toFixed(1) + '×';
+    clearTimeout(zt); zt = setTimeout(() => net?.sendCam({ type: 'autozoom', z: Number(e.target.value) }), 150);
   };
   el.querySelector('#labOn').onclick = () => net?.sendCam({ type: 'autoctl', on: !on });
 }
