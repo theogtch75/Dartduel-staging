@@ -1032,3 +1032,4 @@ body.lab .demo-bar { display: none; }
 .lab-zoom { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
 .lab-zoom input { width: 100%; accent-color: #8b5cf6; }
 .calm-c { cursor: grab; }
+.calm-fit { align-self: center; font-size: 13px; color: var(--muted); min-width: 56px; }

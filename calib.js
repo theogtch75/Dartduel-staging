@@ -2,7 +2,7 @@
 // perspective on it. Drag the 4 handles (on the outer edge of the double ring, at the wires 20|1, 6|10, 3|19, 11|14)
 // until the outline sits on the board; drag elsewhere to move it all. Mouse wheel zooms, a loupe follows the handle.
 // Returns the 4 points normalised to the frame (0..1), or null if cancelled.
-import { calibrate, boardLines, apply, CAL_POINTS } from './autoscore.js';
+import { calibrate, boardLines, apply, CAL_POINTS, snapCalibration } from './autoscore.js';
 import { h, esc } from './ui.js';
 
 const ORDER = [20, 1, 18, 4, 13, 6, 10, 15, 2, 17, 3, 19, 7, 16, 8, 11, 14, 9, 12, 5];
@@ -15,8 +15,8 @@ export function calibrateModal(video, { initial = null } = {}) {
     snap.width = vw; snap.height = vh;
     snap.getContext('2d').drawImage(video, 0, 0);
     const el = h(`<div class="calm-modal" role="dialog" aria-label="Calibrate auto score">
-      <div class="calm-head"><p class="calm-q">Drag the 4 purple handles onto the <b>outer edge of the double ring</b>, where the wires meet it. Drag anywhere else to move the whole outline. Scroll to zoom.</p>
-      <div class="calm-btns"><button class="ghost" data-a="x">Cancel</button><button class="ghost" data-a="refresh">New frame</button><button class="ghost" data-a="view">Reset zoom</button><button class="primary" data-a="ok">Use</button></div></div>
+      <div class="calm-head"><p class="calm-q">Drag the 4 purple handles onto the <b>outer edge of the double ring</b>, where the wires meet it. Drag anywhere else to move the whole outline. Scroll to zoom. Then <b>Snap to board</b> fits it on the colours.</p>
+      <div class="calm-btns"><button class="ghost" data-a="x">Cancel</button><button class="ghost" data-a="refresh">New frame</button><button class="ghost" data-a="view">Reset zoom</button><button class="ghost" data-a="snap">Snap to board</button><span class="calm-fit"></span><button class="primary" data-a="ok">Use</button></div></div>
       <div class="calm-stage"><canvas class="calm-c"></canvas><canvas class="calm-loupe" width="180" height="180"></canvas></div></div>`);
     document.body.append(el);
     const stage = el.querySelector('.calm-stage'), c = el.querySelector('.calm-c'), ctx = c.getContext('2d');
@@ -107,6 +107,11 @@ export function calibrateModal(video, { initial = null } = {}) {
       if (a === 'x') close(null);
       if (a === 'view') { Z = 1; T = [0, 0]; draw(); }
       if (a === 'refresh') { snap.getContext('2d').drawImage(video, 0, 0); draw(); }
+      if (a === 'snap') {
+        const r = snapCalibration(snap.getContext('2d').getImageData(0, 0, vw, vh).data, vw, vh, pts);
+        pts = r.pts; draw();
+        el.querySelector('.calm-fit').textContent = `Fit ${Math.round(r.score * 100)} %`;
+      }
       if (a === 'ok' && calibrate(pts)) close(pts.map(([x, y]) => [x / vw, y / vh]));
     });
     addEventListener('resize', layout); addEventListener('keydown', key);

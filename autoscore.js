@@ -207,3 +207,66 @@ export function toGray(rgba, W, H) {
   }
   return o;
 }
+
+// ---------- automatic fine-tuning of the calibration ("Snap") ----------
+// Moves the 4 points so that the board model lands on the board colours: red/green doubles and trebles alternating,
+// black/cream singles, red/green bull, dark ring outside the doubles. rgba = frame pixels (w*h*4), pts in frame px.
+const SAMPLES = (() => {
+  const out = []; // [x_mm, y_mm, class]  class: 'r' red, 'g' green, 'd' dark, 'l' light, 'o' outside (dark-ish)
+  for (let i = 0; i < 20; i++) {
+    const red = i % 2 === 0;
+    for (let da = -7.5; da <= 7.51; da += 1.5) {
+      const a = ((i * 18 + da) * Math.PI) / 180, sx = Math.sin(a), sy = -Math.cos(a);
+      const add = (r, c) => out.push([r * sx, r * sy, c]);
+      for (let r = 163; r <= 169; r++) add(r, red ? 'r' : 'g');
+      for (let r = 100; r <= 106; r++) add(r, red ? 'r' : 'g');
+      for (const r of [160, 161, 158, 150, 135, 120, 109, 110, 97, 98, 90, 70, 50, 30]) add(r, red ? 'd' : 'l');
+      for (const r of [172, 174, 178]) add(r, 'o');
+    }
+  }
+  for (let k = 0; k < 8; k++) { const a = (k * Math.PI) / 4; out.push([3 * Math.cos(a), 3 * Math.sin(a), 'r'], [11 * Math.cos(a), 11 * Math.sin(a), 'g']); }
+  return out;
+})();
+function colourScore(rgba, w, h, H) {
+  // Exposure-independent thresholds from the frame's own brightness at the sample points.
+  let score = 0;
+  for (const [bx, by, c] of SAMPLES) {
+    const [x, y] = apply(H, bx, by);
+    const xi = x | 0, yi = y | 0;
+    if (xi < 0 || yi < 0 || xi >= w || yi >= h) continue;
+    const j = (yi * w + xi) * 4, r = rgba[j], g = rgba[j + 1], b = rgba[j + 2];
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), lum = (r * 3 + g * 6 + b) / 10;
+    const isRed = r - Math.max(g, b) > 30, isGreen = g - r > 15 && g >= b - 10;
+    if (c === 'r') score += isRed ? 1 : 0;
+    else if (c === 'g') score += isGreen ? 1 : 0;
+    else if (c === 'd') score += !isRed && !isGreen && lum < 75 ? 1 : 0;
+    else if (c === 'l') score += !isRed && !isGreen && lum > 95 && mx - mn < 110 ? 1 : 0;
+    else score += lum < 90 || (mx - mn < 30 && lum > 150) ? 0.5 : 0; // dark surround or white number/wire
+  }
+  return score;
+}
+export function snapCalibration(rgba, w, h, pts, { minStep = 0.5, maxStep = null } = {}) {
+  const P = pts.map((p) => p.slice());
+  const ev = () => { const C = calibrate(P); return C ? colourScore(rgba, w, h, C.toImage) : -1; };
+  let best = ev();
+  const start = best;
+  let step = maxStep ?? Math.max(4, Math.round(Math.min(w, h) / 60));
+  for (; step >= minStep; step /= 2) {
+    for (let pass = 0; pass < 6; pass++) {
+      let improved = false;
+      for (let i = 0; i < 4; i++) for (let k = 0; k < 2; k++) for (const d of [step, -step]) {
+        P[i][k] += d;
+        const s = ev();
+        if (s > best) { best = s; improved = true; } else P[i][k] -= d;
+      }
+      // also move all 4 together (the outline as a whole)
+      for (let k = 0; k < 2; k++) for (const d of [step, -step]) {
+        P.forEach((p) => { p[k] += d; });
+        const s = ev();
+        if (s > best) { best = s; improved = true; } else P.forEach((p) => { p[k] -= d; });
+      }
+      if (!improved) break;
+    }
+  }
+  return { pts: P, score: best / SAMPLES.length, before: start / SAMPLES.length };
+}

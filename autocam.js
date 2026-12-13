@@ -1,6 +1,6 @@
 // Phone side of auto-scoring: the detection loop and what the phone shows.
 // The calibration is done on the computer (mouse on the phone video) and sent here with setCal(), or on the phone itself.
-import { calibrate, Detector, toGray, boardLines, apply } from './autoscore.js';
+import { calibrate, Detector, toGray, boardLines, apply, snapCalibration } from './autoscore.js';
 import { calibrateModal } from './calib.js';
 import { h, esc } from './ui.js';
 
@@ -120,10 +120,20 @@ export function mountAuto(camEl, video, { onDart, onClear, onState, onDebug, lab
     top.hidden = true; btn.textContent = 'Auto score';
     redraw(); onState?.({ on: false, text: 'Off' });
   };
-  const setCal = (pts) => {
+  // A calibration placed on the computer's (smaller) copy of the video: fine-tune it here on the full-size frame.
+  const setCal = (pts, fine = true) => {
     if (!validCal(pts)) return;
+    let fit = null;
+    const vw = video.videoWidth, vh = video.videoHeight;
+    if (fine && vw) {
+      const c = document.createElement('canvas'); c.width = vw; c.height = vh;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(video, 0, 0);
+      const r = snapCalibration(x.getImageData(0, 0, vw, vh).data, vw, vh, pts.map(([a, b]) => [a * vw, b * vh]), { maxStep: 4 });
+      if (r.score >= r.before) { pts = r.pts.map(([a, b]) => [a / vw, b / vh]); fit = r.score; }
+    }
     cal = { pts }; localStorage.setItem(KEY, JSON.stringify(cal));
     stop(); start();
+    if (fit != null && running) status(`Watching the board · fit ${Math.round(fit * 100)} %`);
   };
   btn.onclick = () => (running ? stop() : start());
   calBtn.onclick = async () => { const was = running; stop(); const pts = await calibrateModal(video); if (pts) setCal(pts); else if (was) start(); };
