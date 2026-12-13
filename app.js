@@ -1,6 +1,7 @@
 import { DEMO, AS } from './env.js';
 import { newConfig, compute, summarize, cleanName, cleanEvent, cleanEvents, cleanConfig, MAX_EVENTS } from './game.js';
 import { startComputer as realComputer, startCamera, newRoomSecret, validSecret, validKey, deriveRoomKey } from './net.js';
+import { mountAuto } from './autocam.js';
 import { h, esc, icon, gameView, setupForm, wireSegs, segVal, statRows, niceSelect } from './ui.js';
 import { t, lang, setLang, locale } from './i18n.js';
 import * as realCloud from './cloud.js';
@@ -571,6 +572,12 @@ async function onlineGame(room, link, slot) {
         vid.style.transformOrigin = `${(v.x * 100).toFixed(1)}% ${(v.y * 100).toFixed(1)}%`;
         vid.style.transform = v.z > 1.01 ? `scale(${v.z.toFixed(3)})` : '';
       },
+      // Auto-scoring from my own phone: a seen dart counts only during my throw.
+      onAuto: (mine, a) => {
+        if (!mine || a.e !== 'dart' || !state.cfg) return;
+        const st = compute(state.cfg, state.events);
+        if (st.winner === null && st.current === myIndex) window.dartInput(a.s, a.m);
+      },
       onStatus: (s) => setConn('warn', s),
       onConn: (ok) => {
         if (ok) setConn('ok', isHost ? t('Opponent connected') : t('Connected · waiting for the host'));
@@ -606,7 +613,7 @@ async function onlineGame(room, link, slot) {
 }
 
 // ---------- Téléphone = caméra de la cible ----------
-async function cameraMode(room, slot) { // room = clé dérivée
+async function cameraMode(room, slot, lab = false) { // room = clé dérivée ; lab = auto-score test, no connection
   setBg(false);
   $app.innerHTML = '';
   const el = h(`<div class="cam"><video autoplay playsinline muted></video>
@@ -616,9 +623,10 @@ async function cameraMode(room, slot) { // room = clé dérivée
   const stEl = el.querySelector('#st');
   let devices = [];
   let idx = -1;
+  const res = lab ? { width: { ideal: 1920 }, height: { ideal: 1080 } } : { width: { ideal: 1280 }, height: { ideal: 720 } };
   const getStream = async (deviceId) => navigator.mediaDevices.getUserMedia({
     audio: false,
-    video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } } : { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+    video: deviceId ? { deviceId: { exact: deviceId }, ...res } : { facingMode: 'environment', ...res },
   });
   let stream;
   try { stream = await getStream(); } catch (e) { stEl.textContent = t('Camera blocked: ') + e.message; return; }
@@ -632,8 +640,16 @@ async function cameraMode(room, slot) { // room = clé dérivée
   wake(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
 
   let cam;
-  try { cam = await startCamera({ secret: room, slot, stream, onStatus: (s) => stEl.textContent = s }); }
-  catch (e) { stEl.textContent = t('Server unreachable: ') + (e.type || e.message); }
+  if (lab) { stEl.textContent = 'Auto-score test'; document.body.classList.add('lab'); }
+  else {
+    try { cam = await startCamera({ secret: room, slot, stream, onStatus: (s) => stEl.textContent = s }); }
+    catch (e) { stEl.textContent = t('Server unreachable: ') + (e.type || e.message); }
+  }
+  const auto = mountAuto(el, video, {
+    lab,
+    onDart: (d) => cam?.auto({ e: 'dart', s: d.s, m: d.m }),
+    onClear: () => cam?.auto({ e: 'clear' }),
+  });
   // Pinch to zoom on the phone (digital zoom); the computers mirror the same framing. Double tap resets.
   const view = { z: 1, x: 0.5, y: 0.5 };
   let lastSent = 0, sendT = null;
@@ -647,6 +663,7 @@ async function cameraMode(room, slot) { // room = clé dérivée
   let pinch = null, lastTap = 0;
   const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   video.addEventListener('touchstart', (e) => {
+    if (auto.running) return; // no zoom while auto-scoring: the overlay follows the full frame
     if (e.touches.length === 2) {
       const [a, b] = e.touches, r = video.getBoundingClientRect();
       pinch = { d: dist(a, b), z: view.z };
@@ -1148,6 +1165,7 @@ function friendsPage(tab = 'friends') {
 // The phone camera page never asks: it is opened from the QR code of an already signed-in computer.
 async function route() {
   if (AS && params.has('duo')) return duoJoin();
+  if (DEMO && params.get('lab') === '1') return cameraMode(null, null, true); // staging: auto-score test on the phone
   if (cloud.cloudEnabled && !(validKey(params.get('k')) && params.get('cam') === '1')) {
     const a = cloud.account();
     if (!a) return signInPage();
@@ -1229,6 +1247,7 @@ function demoBar() {
     ['Friends', () => { sessionStorage.setItem('dd.demo.in', '1'); friendsPage(); }],
     ['Admin', () => { sessionStorage.setItem('dd.demo.in', '1'); adminPage(); }],
     ['Duo', () => { sessionStorage.setItem('dd.demo.in', '1'); duoPage(); }],
+    ['Auto score', () => { location.hash = 'lab=1'; params = new URLSearchParams('lab=1'); cameraMode(null, null, true); }],
   ];
   const bar = h(`<nav class="demo-bar" aria-label="Staging screens"><b>Staging</b>${screens.map(([n], i) => `<button data-i="${i}">${n}</button>`).join('')}<button data-x title="Hide">×</button></nav>`);
   bar.addEventListener('click', (e) => {

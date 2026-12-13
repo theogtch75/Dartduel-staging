@@ -164,7 +164,7 @@ async function secureNode(secret, myKey, allowed, onStatus) {
 
 // Ordinateur d'un joueur
 // approve(k) : appelé (côté hôte) avant d'accepter la vidéo d'un appareil adverse ('Bpc' ou 'Bcam').
-export async function startComputer({ secret, slot, localStream, onVideo, onData, onStatus, onConn, approve, onView }) {
+export async function startComputer({ secret, slot, localStream, onVideo, onData, onStatus, onConn, approve, onView, onAuto }) {
   const other = slot === 'A' ? 'B' : 'A';
   const allowed = [other + 'pc', 'Acam', 'Bcam'];
   const n = await secureNode(secret, slot + 'pc', allowed, onStatus);
@@ -186,8 +186,14 @@ export async function startComputer({ secret, slot, localStream, onVideo, onData
     if (k.endsWith('pc')) { dataConn?.close(); setData(c); }
     else {
       camData[k]?.close(); camData[k] = c;
-      // Only message a phone may send: its zoom (z) and zoom centre (x, y), mirrored on this screen.
+      // Messages a phone may send: its zoom (z) and zoom centre (x, y), mirrored on this screen, and auto-scored darts.
       n.wireData(c, null, (m) => {
+        if (m?.type === 'auto') {
+          const s = Number(m.s), mul = Number(m.m);
+          if (m.e === 'clear') onAuto?.(k[0] === slot, { e: 'clear' });
+          else if (m.e === 'dart' && Number.isInteger(s) && ((s >= 0 && s <= 20) || s === 25) && [1, 2, 3].includes(mul) && !(s === 25 && mul === 3)) onAuto?.(k[0] === slot, { e: 'dart', s, m: mul });
+          return;
+        }
         if (m?.type !== 'view') return;
         const z = Number(m.z), x = Number(m.x), y = Number(m.y);
         if (![z, x, y].every(Number.isFinite)) return;
@@ -268,6 +274,8 @@ export async function startCamera({ secret, slot, stream, onStatus }) {
   return {
     setStream: (s) => { current = s; tick(); },
     // Zoom shown on the phone, sent to both computers so they display the same framing.
+    // Auto-scoring: a dart seen by this phone, or the board cleared.
+    auto: (msg) => { for (const s of ['A', 'B']) { const d = data[s]; if (d?.open && d.__ok) d.send({ type: 'auto', ...msg }); } },
     view: (v) => { for (const s of ['A', 'B']) { const d = data[s]; if (d?.open && d.__ok) d.send({ type: 'view', z: v.z, x: v.x, y: v.y }); } },
   };
 }
