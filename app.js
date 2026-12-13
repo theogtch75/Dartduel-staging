@@ -1,7 +1,8 @@
 import { DEMO, AS } from './env.js';
 import { newConfig, compute, summarize, cleanName, cleanEvent, cleanEvents, cleanConfig, MAX_EVENTS } from './game.js';
 import { startComputer as realComputer, startCamera, newRoomSecret, validSecret, validKey, deriveRoomKey } from './net.js';
-import { mountAuto } from './autocam.js';
+import { mountAuto, validCal } from './autocam.js';
+import { calibrateModal } from './calib.js';
 import { h, esc, icon, gameView, setupForm, wireSegs, segVal, statRows, niceSelect } from './ui.js';
 import { t, lang, setLang, locale } from './i18n.js';
 import * as realCloud from './cloud.js';
@@ -349,7 +350,7 @@ async function onlineGame(room, link, slot) {
   const el = h(`<div class="online ${isHost ? 'host' : ''}">
     <section class="stage">
       <div class="vbox board opp focus" id="oppBoardBox"><video id="oppBoard" autoplay playsinline muted></video><span class="vl">${t('Opponent’s board')}</span><span class="vempty">${t('No feed yet')}</span></div>
-      <div class="vbox board" id="myBoardBox"><video id="myBoard" autoplay playsinline muted></video><span class="vl">${t('My board')}</span><span class="vempty">${t('Scan the QR with your iPhone')}</span></div>
+      <div class="vbox board" id="myBoardBox"><video id="myBoard" autoplay playsinline muted></video><span class="vl">${t('My board')}</span><span class="vempty">${t('Scan the QR with your iPhone')}</span><button class="ghost vbtn" id="autoCal" hidden>Auto score</button></div>
       <div class="vbox face opp" id="oppFaceBox"><video id="oppFace" autoplay playsinline></video><span class="vl">${t('Opponent')}</span></div>
       <div class="vbox face"><video id="myFace" autoplay playsinline muted></video><span class="vl">${t('Me')}</span></div>
     </section>
@@ -394,6 +395,11 @@ async function onlineGame(room, link, slot) {
   // Board camera: the phone's QR shows when a match starts, unless the phone is already on or the player chose to play without.
   let phoneLive = false, noCam = sessionStorage.getItem('dd.nocam.' + room) === '1';
   const camCard = () => { const c = el.querySelector('#setup'); c.hidden = phoneLive || noCam; if (!c.hidden) c.open = true; };
+  // Auto score: place the 4 calibration points with the mouse on my phone's video; the phone then counts my darts.
+  el.querySelector('#autoCal').onclick = async () => {
+    const pts = await calibrateModal(el.querySelector('#myBoard'));
+    if (pts && !net?.sendCam({ type: 'autocal', pts })) alert('Phone not reachable: calibration not sent.');
+  };
   el.querySelector('#nocam').onclick = () => { noCam = true; sessionStorage.setItem('dd.nocam.' + room, '1'); camCard(); };
   if (noCam) camCard();
   const sndBtn = el.querySelector('#snd');
@@ -401,7 +407,7 @@ async function onlineGame(room, link, slot) {
     const v = el.querySelector('#' + kind);
     v.srcObject = stream;
     v.closest('.vbox').classList.toggle('live', !!stream);
-    if (kind === 'myBoard') { phoneLive = !!stream; el.querySelector('#setup').hidden = phoneLive || noCam; } // phone connected: no need for its QR any more
+    if (kind === 'myBoard') { phoneLive = !!stream; el.querySelector('#setup').hidden = phoneLive || noCam; el.querySelector('#autoCal').hidden = !stream; } // phone connected: no need for its QR any more
     if (stream) v.play().catch(() => { sndBtn.hidden = false; });
   };
   sndBtn.onclick = () => { el.querySelectorAll('video').forEach((v) => v.play().catch(() => {})); sndBtn.hidden = true; };
@@ -639,16 +645,25 @@ async function cameraMode(room, slot, lab = false) { // room = clé dérivée ; 
   const wake = async () => { try { await navigator.wakeLock?.request('screen'); } catch {} };
   wake(); document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wake(); });
 
-  let cam;
-  if (lab) { stEl.textContent = 'Auto-score test'; document.body.classList.add('lab'); }
-  else {
-    try { cam = await startCamera({ secret: room, slot, stream, onStatus: (s) => stEl.textContent = s }); }
-    catch (e) { stEl.textContent = t('Server unreachable: ') + (e.type || e.message); }
-  }
-  const auto = mountAuto(el, video, {
+  let cam, auto;
+  if (lab) document.body.classList.add('lab');
+  if (room) {
+    try {
+      cam = await startCamera({
+        secret: room, slot, stream, onStatus: (s) => stEl.textContent = s,
+        // From my own computer: calibration placed with the mouse, auto score on / off.
+        onCtl: (m) => {
+          if (m?.type === 'autocal' && validCal(m.pts)) auto?.setCal(m.pts);
+          else if (m?.type === 'autoctl') (m.on ? auto?.start() : auto?.stop());
+        },
+      });
+    } catch (e) { stEl.textContent = t('Server unreachable: ') + (e.type || e.message); }
+  } else stEl.textContent = 'Auto-score test';
+  auto = mountAuto(el, video, {
     lab,
-    onDart: (d) => cam?.auto({ e: 'dart', s: d.s, m: d.m }),
+    onDart: (d, img) => cam?.auto({ e: 'dart', s: d.s, m: d.m }, img),
     onClear: () => cam?.auto({ e: 'clear' }),
+    onState: (st) => cam?.auto({ e: 'state', on: st.on, text: st.text }),
   });
   // Pinch to zoom on the phone (digital zoom); the computers mirror the same framing. Double tap resets.
   const view = { z: 1, x: 0.5, y: 0.5 };
@@ -1165,7 +1180,9 @@ function friendsPage(tab = 'friends') {
 // The phone camera page never asks: it is opened from the QR code of an already signed-in computer.
 async function route() {
   if (AS && params.has('duo')) return duoJoin();
-  if (DEMO && params.get('lab') === '1') return cameraMode(null, null, true); // staging: auto-score test on the phone
+  // Staging: auto-score test. Computer page shows a QR; the phone opens it (#lab=1&k=…) and connects to it.
+  if (DEMO && params.has('autolab')) return autoLabPage();
+  if (DEMO && params.get('lab') === '1') return cameraMode(validKey(params.get('k')) ? params.get('k') : null, 'A', true);
   if (cloud.cloudEnabled && !(validKey(params.get('k')) && params.get('cam') === '1')) {
     const a = cloud.account();
     if (!a) return signInPage();
@@ -1237,6 +1254,62 @@ function demoGame() {
   localStorage.setItem('dd.local', JSON.stringify({ cfg, events: ev }));
   playLocal({ cfg, events: ev });
 }
+// Staging: auto-score test on the computer. Real connection to the phone (not the demo one), calibration with the mouse.
+async function autoLabPage() {
+  setBg(false);
+  $app.innerHTML = '';
+  let key = sessionStorage.getItem('dd.labkey');
+  if (!validKey(key)) { key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join(''); sessionStorage.setItem('dd.labkey', key); }
+  const camUrl = `${baseUrl}#lab=1&k=${key}&s=A`;
+  const el = h(`<div class="lab-pc">
+    <div class="lab-main"><div class="vbox board live-wait" id="labBox"><video id="labVid" autoplay playsinline muted></video><span class="vempty">Scan the QR with the iPhone</span></div></div>
+    <aside class="lab-side">
+      <h2>Auto score test</h2>
+      <div class="lab-qr" id="labQr"><img alt="Phone QR code" src="${qrImg(camUrl)}"><p>Scan with the iPhone, then stand it in its place.</p></div>
+      <p class="lab-st" id="labSt">Waiting for the phone</p>
+      <div class="two"><button class="primary" id="labCal" disabled>Calibrate</button><button class="ghost" id="labOn" disabled>Start</button></div>
+      <div class="auto-chips lab-chips"><span>·</span><span>·</span><span>·</span></div>
+      <p class="lab-total" id="labTot"></p>
+      <div class="lab-log" id="labLog"></div>
+    </aside></div>`);
+  $app.append(el);
+  const vid = el.querySelector('#labVid'), st = el.querySelector('#labSt'), chips = [...el.querySelectorAll('.lab-chips span')];
+  let darts = [], on = false, net = null;
+  const setChips = () => { chips.forEach((c, i) => { c.textContent = darts[i]?.label || '·'; c.classList.toggle('on', !!darts[i]); }); el.querySelector('#labTot').textContent = darts.length ? `Visit: ${darts.reduce((a, d) => a + d.s * d.m, 0)}` : ''; };
+  const label = (s, m) => (s === 0 ? 'MISS' : s === 25 ? (m === 2 ? 'BULL' : '25') : (m === 3 ? 'T' : m === 2 ? 'D' : '') + s);
+  try {
+    net = await realComputer({
+      secret: key, slot: 'A', localStream: null,
+      onVideo: (kind, stream) => {
+        if (kind !== 'myBoard') return;
+        vid.srcObject = stream; vid.play().catch(() => {});
+        el.querySelector('#labBox').classList.toggle('live', !!stream);
+        el.querySelector('#labQr').hidden = !!stream;
+        el.querySelector('#labCal').disabled = el.querySelector('#labOn').disabled = !stream;
+        st.textContent = stream ? 'Phone connected. Calibrate, then throw.' : 'Waiting for the phone';
+      },
+      onAuto: (mine, a) => {
+        if (!mine) return;
+        if (a.e === 'state') { on = a.on; el.querySelector('#labOn').textContent = on ? 'Stop' : 'Start'; st.textContent = a.text; return; }
+        if (a.e === 'clear') { darts = []; setChips(); st.textContent = 'Board cleared'; return; }
+        if (a.e === 'dart') {
+          if (darts.length >= 3) darts = [];
+          darts.push({ s: a.s, m: a.m, label: label(a.s, a.m) }); setChips();
+          const row = h(`<div class="auto-row"><img alt=""><span><b>${esc(label(a.s, a.m))}</b><small>${new Date().toLocaleTimeString()}</small></span></div>`);
+          if (a.img) row.querySelector('img').src = a.img; else row.querySelector('img').remove();
+          el.querySelector('#labLog').prepend(row);
+        }
+      },
+      onStatus: (s) => { st.textContent = s; },
+    });
+  } catch (e) { st.textContent = 'Server unreachable: ' + (e.type || e.message); }
+  el.querySelector('#labCal').onclick = async () => {
+    const pts = await calibrateModal(vid);
+    if (pts && net?.sendCam({ type: 'autocal', pts })) st.textContent = 'Calibration sent to the phone';
+    else if (pts) st.textContent = 'Phone not reachable: calibration not sent';
+  };
+  el.querySelector('#labOn').onclick = () => net?.sendCam({ type: 'autoctl', on: !on });
+}
 function demoBar() {
   const screens = [
     ['Sign in', () => { cloud.signOut(); signInPage(); }],
@@ -1247,7 +1320,7 @@ function demoBar() {
     ['Friends', () => { sessionStorage.setItem('dd.demo.in', '1'); friendsPage(); }],
     ['Admin', () => { sessionStorage.setItem('dd.demo.in', '1'); adminPage(); }],
     ['Duo', () => { sessionStorage.setItem('dd.demo.in', '1'); duoPage(); }],
-    ['Auto score', () => { location.hash = 'lab=1'; params = new URLSearchParams('lab=1'); cameraMode(null, null, true); }],
+    ['Auto score', () => { sessionStorage.setItem('dd.demo.in', '1'); autoLabPage(); }],
   ];
   const bar = h(`<nav class="demo-bar" aria-label="Staging screens"><b>Staging</b>${screens.map(([n], i) => `<button data-i="${i}">${n}</button>`).join('')}<button data-x title="Hide">×</button></nav>`);
   bar.addEventListener('click', (e) => {

@@ -190,8 +190,10 @@ export async function startComputer({ secret, slot, localStream, onVideo, onData
       n.wireData(c, null, (m) => {
         if (m?.type === 'auto') {
           const s = Number(m.s), mul = Number(m.m);
+          const img = k[0] === slot && typeof m.img === 'string' && m.img.length < 80000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.img) ? m.img : null;
           if (m.e === 'clear') onAuto?.(k[0] === slot, { e: 'clear' });
-          else if (m.e === 'dart' && Number.isInteger(s) && ((s >= 0 && s <= 20) || s === 25) && [1, 2, 3].includes(mul) && !(s === 25 && mul === 3)) onAuto?.(k[0] === slot, { e: 'dart', s, m: mul });
+          else if (m.e === 'state') onAuto?.(k[0] === slot, { e: 'state', on: !!m.on, text: String(m.text || '').slice(0, 80) });
+          else if (m.e === 'dart' && Number.isInteger(s) && ((s >= 0 && s <= 20) || s === 25) && [1, 2, 3].includes(mul) && !(s === 25 && mul === 3)) onAuto?.(k[0] === slot, { e: 'dart', s, m: mul, img });
           return;
         }
         if (m?.type !== 'view') return;
@@ -235,13 +237,15 @@ export async function startComputer({ secret, slot, localStream, onVideo, onData
 
   return {
     send: (msg) => { if (dataConn?.open && dataConn.__ok) dataConn.send(msg); },
+    // To my own phone (auto-score calibration / on-off).
+    sendCam: (msg) => { const c = camData[slot + 'cam']; if (c?.open && c.__ok) { c.send(msg); return true; } return false; },
     get connected() { return !!(dataConn?.open && dataConn.__ok); },
     kick: () => { dataConn?.close(); dataConn = null; faceCall?.close(); faceCall = null; for (const k of Object.keys(camCalls)) if (k[0] !== slot) { camCalls[k].close(); delete camCalls[k]; } },
   };
 }
 
 // Téléphone posé près de la cible : s'authentifie auprès des deux ordis puis leur envoie la vidéo.
-export async function startCamera({ secret, slot, stream, onStatus }) {
+export async function startCamera({ secret, slot, stream, onStatus, onCtl }) {
   let lastMsg = '';
   const n = await secureNode(secret, slot + 'cam', ['Apc', 'Bpc'], (m) => { lastMsg = m; });
   const { peer: me, ids } = n;
@@ -256,7 +260,8 @@ export async function startCamera({ secret, slot, stream, onStatus }) {
     for (const s of ['A', 'B']) {
       const target = ids[s + 'pc'];
       let d = data[s];
-      if (!d?.open && stale(d)) { d?.close(); d = data[s] = stamp(me.connect(target, { reliable: true })); n.wireData(d); }
+      // Only my own computer may send the phone something: the auto-score calibration and on/off.
+      if (!d?.open && stale(d)) { d?.close(); d = data[s] = stamp(me.connect(target, { reliable: true })); n.wireData(d, null, s === slot ? (m) => onCtl?.(m) : null); }
       const c = calls[s];
       if (d.__ok && (stale(c) || c.__stream !== current)) {
         c?.close();
@@ -275,7 +280,8 @@ export async function startCamera({ secret, slot, stream, onStatus }) {
     setStream: (s) => { current = s; tick(); },
     // Zoom shown on the phone, sent to both computers so they display the same framing.
     // Auto-scoring: a dart seen by this phone, or the board cleared.
-    auto: (msg) => { for (const s of ['A', 'B']) { const d = data[s]; if (d?.open && d.__ok) d.send({ type: 'auto', ...msg }); } },
+    // The picture of what was seen (img) only goes to my own computer.
+    auto: (msg, img) => { for (const s of ['A', 'B']) { const d = data[s]; if (d?.open && d.__ok) d.send({ type: 'auto', ...msg, ...(s === slot && img ? { img } : {}) }); } },
     view: (v) => { for (const s of ['A', 'B']) { const d = data[s]; if (d?.open && d.__ok) d.send({ type: 'view', z: v.z, x: v.x, y: v.y }); } },
   };
 }
