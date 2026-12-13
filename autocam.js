@@ -7,7 +7,7 @@ import { h, esc } from './ui.js';
 const KEY = 'dd.autocal';
 export const validCal = (pts) => Array.isArray(pts) && pts.length === 4 && pts.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => Number.isFinite(v) && v >= -0.5 && v <= 1.5));
 
-export function mountAuto(camEl, video, { onDart, onClear, onState, lab = false } = {}) {
+export function mountAuto(camEl, video, { onDart, onClear, onState, onDebug, lab = false } = {}) {
   const ui = h(`<div class="auto">
     <canvas class="auto-ov"></canvas>
     <div class="auto-top" hidden><div class="auto-chips"><span></span><span></span><span></span></div><small class="auto-st"></small></div>
@@ -31,7 +31,7 @@ export function mountAuto(camEl, video, { onDart, onClear, onState, lab = false 
   const sizeOv = () => { const f = fit(), d = devicePixelRatio || 1; ov.width = f.w * d; ov.height = f.h * d; ov.style.width = f.w + 'px'; ov.style.height = f.h + 'px'; ctx.setTransform(d, 0, 0, d, 0, 0); return f; };
   const toScr = (f, [x, y]) => [f.ox + x * f.s, f.oy + y * f.s];
 
-  let cal = null, running = false, det = null, timer = null, darts = [], C = null;
+  let lastDbg = 0, cal = null, running = false, det = null, timer = null, darts = [], C = null;
   try { const c = JSON.parse(localStorage.getItem(KEY) || 'null'); if (validCal(c?.pts)) cal = c; } catch {}
   const calFor = () => cal && video.videoWidth && calibrate(cal.pts.map(([x, y]) => [x * video.videoWidth, y * video.videoHeight]));
 
@@ -76,6 +76,8 @@ export function mountAuto(camEl, video, { onDart, onClear, onState, lab = false 
         wctx.drawImage(video, c.x, c.y, c.w, c.h, 0, 0, c.W, c.H);
         const ev = det.push(toGray(wctx.getImageData(0, 0, c.W, c.H).data, c.W, c.H));
         if (ev) handle(ev);
+        // Once a second, what the detector sees (for the test page on the computer).
+        if (Date.now() - lastDbg > 1000) { lastDbg = Date.now(); onDebug?.(`${ev?.type === 'motion' ? 'moving' : 'still'} · motion ${det.moving} · noise ${Math.round(det.noise ?? 0)} · ${c.W}×${c.H}`); }
       }
       timer = setTimeout(tick, 90);
     };

@@ -676,6 +676,7 @@ async function cameraMode(room, slot, lab = false) { // room = clé dérivée ; 
     onDart: (d, img) => cam?.auto({ e: 'dart', s: d.s, m: d.m }, img),
     onClear: () => cam?.auto({ e: 'clear' }),
     onState: (st) => cam?.auto({ e: 'state', on: st.on, text: st.text }),
+    onDebug: (text) => cam?.auto({ e: 'dbg', text }),
   });
   // Pinch to zoom on the phone (digital zoom); the computers mirror the same framing. Double tap resets.
   const view = { z: 1, x: 0.5, y: 0.5 };
@@ -1285,6 +1286,7 @@ async function autoLabPage() {
       <div class="two"><button class="primary" id="labCal" disabled>Calibrate</button><button class="ghost" id="labOn" disabled>Start</button></div>
       <div class="auto-chips lab-chips"><span>·</span><span>·</span><span>·</span></div>
       <p class="lab-total" id="labTot"></p>
+      <p class="lab-st mono" id="labDbg"></p>
       <div class="lab-log" id="labLog"></div>
     </aside></div>`);
   $app.append(el);
@@ -1318,6 +1320,7 @@ async function autoLabPage() {
           else zn.textContent = 'This phone does not let the page zoom the camera: move the phone closer instead.';
           return;
         }
+        if (a.e === 'dbg') { el.querySelector('#labDbg').textContent = a.text; return; }
         if (a.e === 'state') { on = a.on; el.querySelector('#labOn').textContent = on ? 'Stop' : 'Start'; st.textContent = a.text; return; }
         if (a.e === 'clear') { darts = []; setChips(); st.textContent = 'Board cleared'; return; }
         if (a.e === 'dart') {

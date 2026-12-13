@@ -193,6 +193,7 @@ export async function startComputer({ secret, slot, localStream, onVideo, onData
           const img = k[0] === slot && typeof m.img === 'string' && m.img.length < 80000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.img) ? m.img : null;
           if (m.e === 'clear') onAuto?.(k[0] === slot, { e: 'clear' });
           else if (m.e === 'zoom') { const z = Number(m.z), lo = Number(m.min), hi = Number(m.max); onAuto?.(k[0] === slot, { e: 'zoom', ok: !!m.ok && [z, lo, hi].every(Number.isFinite), z, min: lo, max: hi }); }
+          else if (m.e === 'dbg') onAuto?.(k[0] === slot, { e: 'dbg', text: String(m.text || '').slice(0, 120) });
           else if (m.e === 'state') onAuto?.(k[0] === slot, { e: 'state', on: !!m.on, text: String(m.text || '').slice(0, 80) });
           else if (m.e === 'dart' && Number.isInteger(s) && ((s >= 0 && s <= 20) || s === 25) && [1, 2, 3].includes(mul) && !(s === 25 && mul === 3)) onAuto?.(k[0] === slot, { e: 'dart', s, m: mul, img });
           return;

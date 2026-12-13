@@ -68,7 +68,7 @@ export function boardLines() {
 // Works on a grey crop around the board, about 2*W pixels wide. Feed it frames with push(); it returns events.
 export class Detector {
   constructor(cal, frameW, frameH, opts = {}) {
-    this.o = { motion: 18, diff: 30, still: 4, bigStill: 10, inl: 0.8, minPx: 25, maxPx: 0.06, ...opts };
+    this.o = { motion: 24, diff: 30, still: 4, bigStill: 10, inl: 0.8, minPx: 25, maxPx: 0.06, ...opts };
     // Crop: board + 15 % margin, scaled so the double ring radius is ~ 230 px.
     const ring = Array.from({ length: 36 }, (_, i) => apply(cal.toImage, 195 * Math.cos(i * Math.PI / 18), 195 * Math.sin(i * Math.PI / 18)));
     const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]);
@@ -94,10 +94,15 @@ export class Detector {
   push(gray) {
     const { W, H } = this.crop, M = this.mask, o = this.o;
     if (!this.base) { this.base = gray.slice(); this.prev = gray; return null; }
+    // Movement between two frames, on every other pixel. The limit follows the image noise (a digital zoom in dim
+    // light is grainy): typical still-frame count, kept as a slow running value.
     let moving = 0;
-    for (let i = 0; i < M.length; i++) if (M[i] && Math.abs(gray[i] - this.prev[i]) > o.motion) moving++;
+    for (let i = 0; i < M.length; i += 2) if (M[i] && Math.abs(gray[i] - this.prev[i]) > o.motion) moving++;
     this.prev = gray;
-    if (moving > 12) { this.stillN = 0; return { type: 'motion' }; }
+    this.moving = moving;
+    const lim = Math.max(8, 0.0015 * this.maskN, 3 * (this.noise ?? 0));
+    if (moving > lim) { this.stillN = 0; return { type: 'motion' }; }
+    this.noise = this.noise == null ? moving : this.noise * 0.95 + moving * 0.05;
     this.stillN++;
     if (this.stillN < o.still) return null;
     // Still: what changed since the last still image? Small knocks of the phone shift the image a few pixels:
