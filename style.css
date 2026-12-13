@@ -1018,7 +1018,8 @@ body.lab .demo-bar { display: none; }
 .vbtn { position: absolute; right: 8px; top: 8px; z-index: 3; padding: 5px 10px; font-size: 12px; }
 /* Auto-score test page (computer, staging) */
 .lab-pc { display: grid; grid-template-columns: 1fr 340px; gap: 16px; height: 100vh; padding: 16px; box-sizing: border-box; }
-.lab-main .vbox { height: 100%; }
+.lab-main { position: relative; min-height: 70vh; }
+.lab-main .vbox { position: absolute; inset: 0; }
 .lab-main video { width: 100%; height: 100%; object-fit: contain; }
 .lab-side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .lab-side h2 { margin: 0; font-size: 18px; }
@@ -1027,4 +1028,4 @@ body.lab .demo-bar { display: none; }
 .lab-chips { justify-content: flex-start; }
 .lab-total { margin: 0; font-size: 14px; color: #ddd; }
 .lab-log { overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: start; }
-@media (max-width: 800px) { .lab-pc { grid-template-columns: 1fr; height: auto; } .lab-main .vbox { height: 60vh; } }
+@media (max-width: 800px) { .lab-pc { grid-template-columns: 1fr; height: auto; } .lab-main { min-height: 60vh; } }
