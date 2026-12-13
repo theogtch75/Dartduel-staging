@@ -3,7 +3,7 @@
 // Only same-origin GET requests are handled: signaling (PeerJS) and media never touch the cache.
 // Staging (/Dartduel-staging/) shares the github.io origin, so it keeps its own cache name.
 const STAGING = /\/dartduel-staging\/$/i.test(self.registration.scope);
-const CACHE = 'dartduel-v37' + (STAGING ? '-staging' : '');
+const CACHE = 'dartduel-v38' + (STAGING ? '-staging' : '');
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'countries.js', 'game.js', 'ui.js', 'net.js', 'i18n.js', 'cloud.js', 'cloud-config.js', 'cloud-demo.js', 'net-demo.js', 'env.js', 'autoscore.js', 'autocam.js', 'calib.js',
   'vendor/peerjs.min.js', 'vendor/qrcode.js', 'manifest.webmanifest',

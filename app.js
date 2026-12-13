@@ -1258,8 +1258,9 @@ function demoGame() {
 async function autoLabPage() {
   setBg(false);
   $app.innerHTML = '';
-  let key = sessionStorage.getItem('dd.labkey');
-  if (!validKey(key)) { key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join(''); sessionStorage.setItem('dd.labkey', key); }
+  // A new key on every visit: a reloaded or duplicated tab would otherwise clash with the old one (unavailable-id).
+  const key = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  sessionStorage.setItem('dd.labkey', key);
   const camUrl = `${baseUrl}#lab=1&k=${key}&s=A`;
   const el = h(`<div class="lab-pc">
     <div class="lab-main"><div class="vbox board live-wait" id="labBox"><video id="labVid" autoplay playsinline muted></video><span class="vempty">Scan the QR with the iPhone</span></div></div>
